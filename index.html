@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>App Infantil — Estoque de Sabonetes</title>
+  <meta name="theme-color" content="#4f46e5" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" sizes="192x192" href="./icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>body{overscroll-behavior-y:none}</style>
+</head>
+<body class="min-h-screen bg-gradient-to-br from-indigo-50 via-rose-50 to-amber-50 text-gray-900">
+  <div id="root"></div>
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', function() {
+        navigator.serviceWorker.register('./sw.js').catch(function(err){ console.log('SW fail', err); });
+      });
+    }
+  </script>
+  <script type="text/babel">
+    const {useState,useEffect,useMemo} = React;
+
+    // Helpers
+    const uid = () => Math.random().toString(36).slice(2,9);
+    const todayISO = () => new Date().toISOString().slice(0,10);
+    const save = (k,v)=>localStorage.setItem(k, JSON.stringify(v));
+    const load = (k,f)=>{try{return JSON.parse(localStorage.getItem(k)) ?? f}catch{return f}};
+    const money = (n)=> isNaN(+n)||n==="" ? "R$ 0,00" : new Intl.NumberFormat("pt-BR",{style:"currency",currency:"BRL"}).format(+n);
+    const sfx = { beep(ok=true){ try{ const c=new (window.AudioContext||window.webkitAudioContext)();const o=c.createOscillator();const g=c.createGain();o.type=ok?'square':'sawtooth';o.frequency.value=ok?880:220;g.gain.value=0.001;o.connect(g);g.connect(c.destination);o.start();g.gain.exponentialRampToValueAtTime(0.00001,c.currentTime+0.2);o.stop(c.currentTime+0.21);}catch{}}};
+
+    // UI primitives
+    const SmallButton = ({children,className="",...props}) => <button {...props} className={"px-3 py-2 rounded-xl border text-sm hover:bg-white/50 active:scale-[.99] transition "+className}>{children}</button>;
+    const PrimaryButton = ({children,className="",...props}) => <button {...props} className={"px-4 py-2 rounded-2xl bg-indigo-600 text-white text-sm hover:bg-indigo-700 active:scale-[.99] transition shadow-sm "+className}>{children}</button>;
+    const TextInput = ({label,className="",...props}) => <label className="text-sm w-full"><span className="text-gray-700">{label}</span><input {...props} className={"mt-1 w-full rounded-2xl border px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500 "+className} /></label>;
+    const Select = ({label,className="",children,...props}) => <label className="text-sm w-full"><span className="text-gray-700">{label}</span><select {...props} className={"mt-1 w-full rounded-2xl border px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 "+className}>{children}</select></label>;
+    const Section = ({title,children,actions}) => <section className="bg-white/90 rounded-3xl border shadow-sm p-4"><div className="flex items-center justify-between mb-3"><h2 className="text-lg font-bold">{title}</h2><div className="flex gap-2">{actions}</div></div>{children}</section>;
+    const Mascot = ({ mood='happy' }) => { const face = mood==='sad'?'😟':mood==='wow'?'🤩':'😊'; const line = mood==='sad'?'Precisamos repor alguns sabonetinhos…':mood==='wow'?'Uau! Estoque caprichado, parabéns!':'Tudo indo muito bem!'; return <div className="rounded-3xl border bg-white/90 p-4 flex items-center gap-3"><div className="text-4xl" aria-hidden>{face}</div><div><div className="font-bold">Bolhinha, o Mascote</div><div className="text-sm text-gray-600">{line}</div></div></div>};
+
+    // Multiplication Game (free quantity mode)
+    function MultiplicationGame({ products, addMoveSafe, settings, onEnd }){
+      const [productId, setProductId] = useState(products[0]?.id || "");
+      const [n, setN] = useState(2);
+      const [a, setA] = useState(()=>Math.ceil(Math.random()*10));
+      const [b, setB] = useState(()=>n);
+      const [ans, setAns] = useState("");
+      const [mode, setMode] = useState('entrada'); // adicionar/vender
+      const [qty, setQty] = useState(1); // quantidade livre por acerto
+      const [used, setUsed] = useState(()=>load('game_daily_used', { date: todayISO(), qty: 0 }));
+
+      useEffect(()=>{ if (used.date !== todayISO()) setUsed({ date: todayISO(), qty: 0 }); }, [used.date]);
+      function nextQ(){ setA(Math.ceil(Math.random()*10)); setB(n); setAns(""); }
+      function submit(){
+        const qtd = Math.max(1, Number(qty)||1);
+        if (used.qty + qtd > settings.dailyMax){ alert(`Limite diário (${settings.dailyMax}) atingido para o jogo.`); return; }
+        const ok = Number(ans) === (a*b);
+        if (ok){
+          addMoveSafe({ type: mode, productId, loteId: '', quantidade: qtd, obs: `Jogo: ${a}x${b}=${a*b} (${mode==='entrada'?'+':'-'}${qtd})`, data: todayISO() });
+          const nu = { date: todayISO(), qty: used.qty + qtd }; save('game_daily_used', nu); setUsed(nu);
+          sfx.beep(true); nextQ();
+        } else { sfx.beep(false); }
+      }
+      return <div className="rounded-3xl border p-4 bg-white/90 space-y-3">
+        <div className="text-xl font-extrabold">🎮 Jogo da Multiplicação</div>
+        <div className="grid grid-cols-1 md:grid-cols-6 gap-3 items-end">
+          <Select label="Produto" value={productId} onChange={e=>setProductId(e.target.value)}>{products.map(p=><option key={p.id} value={p.id}>{p.nome}</option>)}</Select>
+          <Select label="Ação" value={mode} onChange={e=>setMode(e.target.value)}><option value="entrada">Adicionar</option><option value="saida">Vender</option></Select>
+          <TextInput label="Quantidade" type="number" min={1} value={qty} onChange={e=>setQty(e.target.value)} />
+          <TextInput label="Tabuada" type="number" min={1} max={10} value={n} onChange={e=>setN(Math.max(1, Math.min(10, Number(e.target.value)||1)))} />
+          <div className="md:col-span-2">
+            <div className="text-2xl font-bold">Quanto é <span className="text-indigo-700">{a}</span> × <span className="text-indigo-700">{b}</span>?</div>
+            <div className="flex gap-2 mt-2">
+              <input value={ans} onChange={e=>setAns(e.target.value)} inputMode="numeric" placeholder="Sua resposta" className="rounded-2xl border px-3 py-2" />
+              <PrimaryButton onClick={submit}>Responder</PrimaryButton>
+              <SmallButton onClick={nextQ}>Próxima</SmallButton>
+            </div>
+          </div>
+        </div>
+        <div className="text-sm text-gray-600">Limite diário: <b>{settings.dailyMax}</b> · Já movimentado hoje: <b>{used.qty}</b> · Próximo acerto: <b>{mode==='entrada'?'+':'-'}{Math.max(1, Number(qty)||1)}</b></div>
+        <div className="flex justify-end"><SmallButton onClick={onEnd}>Fechar</SmallButton></div>
+      </div>;
+    }
+
+    function App(){
+      // Data
+      const [products, setProducts] = useState(()=>load('soap_products', []));
+      const [lots, setLots] = useState(()=>load('soap_lots', []));
+      const [moves, setMoves] = useState(()=>load('soap_moves', []));
+      const [query, setQuery] = useState("");
+      const [showGame, setShowGame] = useState(false);
+      const [settings, setSettings] = useState(()=>load('app_settings', { sfx:true, gameEnabled:true, dailyMax: 100, theme:'bolhas', highContrast:false }));
+      const [missions, setMissions] = useState(()=>load('missions', { date: todayISO(), entriesDone: 0, target: 3, rewardShown: false }));
+
+      useEffect(()=>save('soap_products', products), [products]);
+      useEffect(()=>save('soap_lots', lots), [lots]);
+      useEffect(()=>save('soap_moves', moves), [moves]);
+      useEffect(()=>save('app_settings', settings), [settings]);
+      useEffect(()=>save('missions', missions), [missions]);
+
+      useEffect(()=>{ if (missions.date !== todayISO()) setMissions({ date: todayISO(), entriesDone: 0, target: 3, rewardShown: false }); }, [missions.date]);
+
+      // Seed
+      useEffect(()=>{
+        if (products.length) return;
+        const p1 = { id: uid(), sku: 'SBN-001', nome: 'Sabonete Líquido', emoji: '🫧', cor: '#c7d2fe', fragrancia: 'Lavanda', tamanhoML: '250', preco: '24.90', custo: '10.00' };
+        const p2 = { id: uid(), sku: 'SBN-002', nome: 'Sabonete em Barra', emoji: '🧼', cor: '#a7f3d0', fragrancia: 'Capim-limão', tamanhoML: '90', preco: '9.90', custo: '3.50' };
+        const p3 = { id: uid(), sku: 'SBN-003', nome: 'Espuma Divertida', emoji: '🫧', cor: '#fde68a', fragrancia: 'Baunilha', tamanhoML: '200', preco: '19.90', custo: '8.00' };
+        setProducts([p1,p2,p3]);
+        setLots([
+          { id: uid(), productId: p1.id, lote: 'LAV-2409', validade: todayISO(), quantidade: '50' },
+          { id: uid(), productId: p2.id, lote: 'CLM-2501', validade: '', quantidade: '200' },
+          { id: uid(), productId: p3.id, lote: 'FUN-2502', validade: '', quantidade: '120' },
+        ]);
+      }, []);
+
+      // Derived
+      const lotsByProduct = useMemo(()=>{ const m={}; lots.forEach(l => (m[l.productId] ||= []).push(l)); return m; }, [lots]);
+      const stockByProduct = useMemo(()=>{
+        const init={};
+        lots.forEach(l=> init[l.productId] = (init[l.productId]||0) + (+l.quantidade||0));
+        moves.forEach(mv => { const s = mv.type==='entrada' ? 1 : -1; init[mv.productId] = (init[mv.productId]||0) + s*(+mv.quantidade||0); });
+        return init;
+      }, [lots, moves]);
+      const lowStock = useMemo(()=> products.filter(p => (stockByProduct[p.id]||0) <= 5).map(p=>({produto:p, saldo: stockByProduct[p.id]||0 })), [products, stockByProduct]);
+      const totalItens = useMemo(()=> Object.values(stockByProduct).reduce((a,b)=>a+(+b||0),0), [stockByProduct]);
+      const mascotMood = lowStock.length > 0 ? 'sad' : totalItens > 200 ? 'wow' : 'happy';
+
+      // Actions
+      function addMoveSafe(v){
+        const pid = v.productId, qtd=+v.quantidade||0;
+        if (!pid || !qtd) { alert('Preencha produto e quantidade'); return; }
+        if (v.type==='saida' && qtd > (stockByProduct[pid]||0)) { alert('Saldo insuficiente. Estoque nunca fica negativo.'); return; }
+        setMoves(ms => [{ id: uid(), ...v }, ...ms]);
+        // Missões: contabiliza entradas feitas no modo infantil (toda entrada feita aqui)
+        if (v.type === 'entrada') setMissions(m => ({ ...m, entriesDone: m.entriesDone + 1 }));
+        if (settings.sfx) sfx.beep(v.type!=='saida');
+      }
+
+      function createProduct(){
+        const nome = prompt("Nome do sabonete novo:");
+        if (!nome) return;
+        const emoji = prompt("Emoji (ex: 🧼):") || "🧼";
+        const fragrancia = prompt("Fragrância:") || "";
+        const tamanho = prompt("Tamanho (ml):") || "100";
+        const cor = "#a7f3d0";
+        setProducts(ps => [...ps, { id: uid(), sku: 'SBN-'+(ps.length+1).toString().padStart(3,'0'), nome, emoji, cor, fragrancia, tamanhoML: tamanho, preco: '', custo: '' }]);
+      }
+      function deleteProduct(id){
+        if (!confirm("Tem certeza que deseja apagar este sabonete?")) return;
+        setProducts(ps => ps.filter(p => p.id !== id));
+        setLots(ls => ls.filter(l => l.productId !== id));
+        setMoves(ms => ms.filter(mv => mv.productId !== id));
+      }
+
+      function exportCSV(rows, filename){
+        if (!rows.length){ alert('Nada para exportar.'); return; }
+        const headers = Object.keys(rows[0]);
+        const esc = s => '"' + String(s ?? '').replaceAll('"','""') + '"';
+        const csv = [headers.join(','), ...rows.map(r => headers.map(h => esc(r[h])).join(','))].join('\n');
+        const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv'})); a.download = filename; a.click(); URL.revokeObjectURL(a.href);
+      }
+      function backupJSON(){
+        const data = { products, lots, moves, settings, missions };
+        const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(data,null,2)], {type:'application/json'})); a.download = `backup_sabonetes_${todayISO()}.json`; a.click(); URL.revokeObjectURL(a.href);
+      }
+      function restoreJSON(file){
+        const reader = new FileReader();
+        reader.onload = () => {
+          try{
+            const data = JSON.parse(reader.result);
+            if (data.products) setProducts(data.products);
+            if (data.lots) setLots(data.lots);
+            if (data.moves) setMoves(data.moves);
+            if (data.settings) setSettings(data.settings);
+            if (data.missions) setMissions(data.missions);
+            alert('Backup restaurado!');
+          }catch(e){ alert('Arquivo inválido.'); }
+        };
+        reader.readAsText(file);
+      }
+
+      // Theme & kiosk
+      const themeBg = settings.highContrast ? 'bg-white' : (settings.theme === 'bolhas' ? 'bg-gradient-to-br from-indigo-50 via-rose-50 to-amber-50' : settings.theme === 'praia' ? 'bg-gradient-to-br from-sky-50 via-cyan-50 to-emerald-50' : 'bg-gradient-to-br from-fuchsia-50 via-pink-50 to-orange-50');
+      function enterKiosk(){ const el = document.documentElement; if (el.requestFullscreen) el.requestFullscreen(); }
+      function exitKiosk(){ if (document.exitFullscreen) document.exitFullscreen(); }
+
+      return <div className={"min-h-screen "+themeBg+" "+(settings.highContrast?'text-black':'text-gray-900')}>
+        <header className="sticky top-0 z-10 backdrop-blur bg-white/70 border-b">
+          <div className="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <span className="inline-flex items-center justify-center w-10 h-10 rounded-3xl bg-indigo-600 text-white text-xl">🫧</span>
+              <div>
+                <h1 className="text-xl font-extrabold leading-tight">App Infantil — Estoque de Sabonetes</h1>
+                <p className="text-xs text-gray-600">PWA instalável • offline • modo criança</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <SmallButton onClick={enterKiosk}>🖥️ Quiosque</SmallButton>
+              <SmallButton onClick={exitKiosk}>↩️ Sair</SmallButton>
+            </div>
+          </div>
+        </header>
+
+        <main className="max-w-6xl mx-auto px-4 py-6 grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <Mascot mood={mascotMood} />
+
+          <Section title="Brincar de Estoque" actions={<>{settings.gameEnabled && <SmallButton onClick={()=>setShowGame(true)}>🎮 Jogo</SmallButton>}</>}>
+            <div className="flex items-center gap-2 mb-3">
+              <input placeholder="🔍 Procurar sabonete…" value={query} onChange={e=>setQuery(e.target.value)} className="w-72 rounded-2xl border px-3 py-2" />
+              <SmallButton onClick={createProduct}>🧼 Novo</SmallButton>
+              <div className="ml-auto text-sm">Missão do dia: <b>{missions.entriesDone}/{missions.target}</b> {missions.entriesDone>=missions.target && !missions.rewardShown ? '🏅' : ''}</div>
+            </div>
+            {missions.entriesDone>=missions.target && !missions.rewardShown && (
+              <div className="mb-3 p-3 rounded-2xl bg-emerald-100 text-emerald-800 flex items-center justify-between">
+                <div><b>Parabéns!</b> Missão completa! Medalha do dia 🏅</div>
+                <SmallButton onClick={()=>setMissions(m=>({...m, rewardShown:true}))}>Ok</SmallButton>
+              </div>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {products.filter(p => [p.sku,p.nome,p.fragrancia].some(x => (x||'').toLowerCase().includes(query.toLowerCase()))).map(p => (
+                <div key={p.id} className="rounded-3xl border shadow-sm p-4 bg-white/90" style={{borderColor: p.cor||"#e5e7eb"}}>
+                  <div className="flex justify-between items-start">
+                    <div className="text-5xl">{p.emoji||"🧼"}</div>
+                    <button className="text-rose-600 text-sm" onClick={()=>deleteProduct(p.id)}>Apagar</button>
+                  </div>
+                  <div className="font-bold mt-1">{p.nome}</div>
+                  <div className="text-xs text-gray-500">{p.fragrancia} · {p.tamanhoML}ml</div>
+                  <div className="text-2xl font-extrabold mt-1 text-right">{stockByProduct[p.id]||0}</div>
+                  <div className="grid grid-cols-3 gap-2 mt-2">
+                    <button onClick={()=>addMoveSafe({ type:'entrada', productId:p.id, loteId:'', quantidade:1, obs:'+1', data: todayISO() })} className="rounded-2xl px-3 py-2 bg-green-500 text-white font-bold">+1</button>
+                    <button onClick={()=>{ const q=Number(prompt('Quanto adicionar?')||'0'); if(q>0) addMoveSafe({ type:'entrada', productId:p.id, loteId:'', quantidade:q, obs:`+${q}`, data: todayISO() }); }} className="rounded-2xl px-3 py-2 bg-green-600 text-white font-bold">+Q</button>
+                    <button onClick={()=>{ const q=Number(prompt('Quanto vender?')||'0'); if(q>0) addMoveSafe({ type:'saida', productId:p.id, loteId:'', quantidade:q, obs:`-${q}`, data: todayISO() }); }} className="rounded-2xl px-3 py-2 bg-rose-500 text-white font-bold">-Q</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </Section>
+
+          <Section title="Relatórios e Backup">
+            <div className="flex flex-wrap items-center gap-2">
+              <SmallButton onClick={()=>exportCSV(products, `produtos_${todayISO()}.csv`)}>Exportar produtos</SmallButton>
+              <SmallButton onClick={()=>exportCSV(moves, `movimentos_${todayISO()}.csv`)}>Exportar movimentos</SmallButton>
+              <SmallButton onClick={backupJSON}>Baixar backup (.json)</SmallButton>
+              <label className="text-sm flex items-center gap-2 cursor-pointer">
+                <span className="px-3 py-2 rounded-xl border">Restaurar backup (.json)</span>
+                <input type="file" accept=".json" className="hidden" onChange={e=>{ const f=e.target.files?.[0]; if(!f) return; restoreJSON(f); }} />
+              </label>
+            </div>
+          </Section>
+
+          <Section title="Configurações">
+            <div className="grid grid-cols-1 md:grid-cols-6 gap-3">
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={settings.sfx} onChange={e=>setSettings(s=>({...s, sfx:e.target.checked}))}/> Sons</label>
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={settings.gameEnabled} onChange={e=>setSettings(s=>({...s, gameEnabled:e.target.checked}))}/> Ativar jogo</label>
+              <Select label="Tema" value={settings.theme} onChange={e=>setSettings(s=>({...s, theme:e.target.value}))}>
+                <option value="bolhas">Bolhas</option>
+                <option value="praia">Praia</option>
+                <option value="carnaval">Carnaval</option>
+              </Select>
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={settings.highContrast} onChange={e=>setSettings(s=>({...s, highContrast:e.target.checked}))}/> Alto contraste</label>
+              <TextInput label="Limite diário (jogo)" type="number" value={settings.dailyMax} onChange={e=>setSettings(s=>({...s, dailyMax: Math.max(1, Number(e.target.value)||1)}))} />
+            </div>
+          </Section>
+        </main>
+
+        {showGame && <div className="fixed inset-0 bg-black/40 backdrop-blur-sm p-4 flex items-center justify-center"><div className="w-full max-w-2xl"><MultiplicationGame products={products} addMoveSafe={addMoveSafe} settings={settings} onEnd={()=>setShowGame(false)} /></div></div>}
+      </div>;
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App/>);
+  </script>
+</body>
+</html>
